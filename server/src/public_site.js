@@ -49,7 +49,7 @@ function sendAppleAssociation(res) {
 // never a build/upload/debug fingerprint or a hard-coded placeholder.
 function androidAssetLinks() {
   const candidates = String(process.env.ANDROID_APP_SIGNING_SHA256 || '')
-    .split(/[\\s,;]+/)
+    .split(/[\s,;]+/)
     .map((value) => value.trim().toUpperCase())
     .filter(Boolean);
   const fingerprints = [...new Set(candidates)]
