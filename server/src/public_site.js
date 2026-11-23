@@ -44,6 +44,27 @@ function sendAppleAssociation(res) {
   return res.status(200).type('application/json').send(JSON.stringify(APPLE_APP_SITE_ASSOCIATION));
 }
 
+// Android App Links must be served by the exact domain in the Android manifest.
+// Google Play re-signs release bundles, so use its *app signing* certificate,
+// never a build/upload/debug fingerprint or a hard-coded placeholder.
+function androidAssetLinks() {
+  const candidates = String(process.env.ANDROID_APP_SIGNING_SHA256 || '')
+    .split(/[\\s,;]+/)
+    .map((value) => value.trim().toUpperCase())
+    .filter(Boolean);
+  const fingerprints = [...new Set(candidates)]
+    .filter((value) => /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value));
+  if (!fingerprints.length) return null;
+  return [{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: {
+      namespace: 'android_app',
+      package_name: 'app.saidhere.said_here',
+      sha256_cert_fingerprints: fingerprints,
+    },
+  }];
+}
+
 function renderAppFallback(res, appHref, userAgent = '') {
   const template = fs.readFileSync(fallbackPath, 'utf8');
   // Keep the NFC destination intact when someone taps "Open this Wall".
@@ -100,6 +121,20 @@ export function mountCanonicalWebRedirect(app) {
 }
 
 export function mountPublicSite(app) {
+  // Explicit route: express.static ignores dotfiles, including .well-known.
+  // Keep this route redirect-free for both saidhere.app and nfc.saidhere.app.
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const statements = androidAssetLinks();
+    if (!statements) {
+      res.set('Cache-Control', 'no-store');
+      return res.status(503).type('application/json').send(JSON.stringify({
+        error: 'Android App Links not configured: set ANDROID_APP_SIGNING_SHA256 to the Play app-signing certificate fingerprint.',
+      }));
+    }
+    res.set('Cache-Control', 'public, max-age=300');
+    return res.status(200).type('application/json').send(JSON.stringify(statements));
+  });
+
   app.get('/.well-known/apple-app-site-association', (_req, res) => sendAppleAssociation(res));
   app.get('/apple-app-site-association', (_req, res) => sendAppleAssociation(res));
 
