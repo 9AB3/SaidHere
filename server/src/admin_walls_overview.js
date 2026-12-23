@@ -31,6 +31,7 @@ async function requireAdmin(req, res, next) {
       [hashToken(raw)],
     );
     if (result.rowCount === 0) return res.sendStatus(401);
+    res.setHeader('Cache-Control', 'private, no-store');
     req.wallsOverviewAdmin = result.rows[0];
     req.wallsOverviewCsrf = hashToken(`admin-csrf:${raw}`);
     return next();
@@ -131,7 +132,7 @@ async function orderLinksFor(admin) {
     order_quantity: row.order_quantity == null ? null : Number(row.order_quantity),
     order_item_ordinal: row.order_item_ordinal == null ? null : Number(row.order_item_ordinal),
     purchaser_email: row.purchaser_email || null,
-    current_nfc_tag: row.current_nfc_tag || null,
+    current_nfc_tag: admin.role === 'owner' ? row.current_nfc_tag || null : null,
     can_open_order: admin.role === 'owner',
   }));
 }
@@ -188,7 +189,7 @@ const clientScript = String.raw`(() => {
     if (document.getElementById('wm-order-link-style')) return;
     const style = document.createElement('style');
     style.id = 'wm-order-link-style';
-    style.textContent = '.wm-name .wm-idline{display:block;margin-top:4px;color:#7b828c;font-size:7px;font-weight:800;letter-spacing:.25px}.wm-name .wm-nfcline{display:block;margin-top:3px;color:#59616c;font:7px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:normal;overflow-wrap:anywhere}.wm-order-detail{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:12px 0 0}.wm-order-detail>div{padding:10px;border:1px solid #e6e9ed;border-radius:8px;background:#fafbfc;min-width:0}.wm-order-detail span{display:block;color:#7b828c;font-size:7px;text-transform:uppercase;letter-spacing:.55px;font-weight:900}.wm-order-detail b,.wm-order-detail a,.wm-order-detail code{display:block;margin-top:4px;color:#20242a;font-size:10px;font-weight:850;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wm-order-detail code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700}.wm-order-detail a:hover{text-decoration:underline}.wm-nfc-actions{display:flex;align-items:center;gap:6px;margin-top:5px;min-width:0}.wm-nfc-actions code{margin-top:0;flex:1;min-width:0}.wm-nfc-copy{flex:0 0 auto;border:1px solid #d8dde3;background:#fff;color:#30343a;border-radius:6px;padding:4px 7px;font-size:7px;font-weight:900;cursor:pointer}.wm-nfc-copy:hover{background:#f1f3f5}@media(max-width:760px){.wm-order-detail{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.wm-order-detail{grid-template-columns:1fr}.wm-name .wm-idline{white-space:normal}}';
+    style.textContent = '.wm-name .wm-idline{display:block;margin-top:4px;color:#7b828c;font-size:7px;font-weight:800;letter-spacing:.25px}.wm-name .wm-nfcline{display:block;margin-top:3px;color:#59616c;font:7px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:normal;overflow-wrap:anywhere}.wm-order-detail{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:12px 0 0}.wm-order-detail>div{padding:10px;border:1px solid #e6e9ed;border-radius:8px;background:#fafbfc;min-width:0}.wm-order-detail span{display:block;color:#7b828c;font-size:7px;text-transform:uppercase;letter-spacing:.55px;font-weight:900}.wm-order-detail b,.wm-order-detail a,.wm-order-detail code{display:block;margin-top:4px;color:#20242a;font-size:10px;font-weight:850;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wm-order-detail code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700}.wm-order-detail a:hover{text-decoration:underline}.wm-nfc-actions{display:flex;align-items:center;gap:6px;margin-top:5px;min-width:0}.wm-nfc-actions code{margin-top:0;flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;user-select:all}.wm-nfc-copy{flex:0 0 auto;border:1px solid #d8dde3;background:#fff;color:#30343a;border-radius:6px;padding:8px;font-size:9px;font-weight:900;cursor:pointer}.wm-nfc-copy:hover{background:#f1f3f5}@media(max-width:760px){.wm-order-detail{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.wm-order-detail{grid-template-columns:1fr}.wm-name .wm-idline{white-space:normal}}';
     document.head.append(style);
   }
 
@@ -260,14 +261,14 @@ const clientScript = String.raw`(() => {
       : '<b>' + esc(orderValue) + '</b>';
     const nfcValue = normaliseNfc(meta.current_nfc_tag);
     const nfcHtml = nfcValue
-      ? '<div class="wm-nfc-actions"><code title="' + esc(nfcValue) + '">' + esc(nfcValue) + '</code><button type="button" class="wm-nfc-copy">Copy</button></div>'
+      ? '<div class="wm-nfc-actions"><code title="' + esc(nfcValue) + '">' + esc(nfcValue) + '</code><button type="button" class="wm-nfc-copy">Copy URL</button></div>'
       : '<b>Not available</b>';
     const detail = document.createElement('div');
     detail.className = 'wm-order-detail';
     detail.innerHTML = '<div><span>Wall ID</span><b>' + esc(meta.serial_code || '—') + '</b></div>' +
       '<div><span>Purchase order</span>' + orderHtml + '</div>' +
       '<div><span>Wall in order</span><b>' + esc(itemText) + '</b></div>' +
-      '<div><span>Current NFC tag</span>' + nfcHtml + '</div>';
+      '<div><span>NFC programming URL</span>' + nfcHtml + '</div>';
     const copyButton = detail.querySelector('.wm-nfc-copy');
     if (copyButton && nfcValue) copyButton.addEventListener('click', () => copyText(nfcValue, copyButton));
     title.insertAdjacentElement('afterend', detail);

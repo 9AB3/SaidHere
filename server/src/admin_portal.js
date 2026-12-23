@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 
@@ -209,20 +208,24 @@ function requireOwner(req, res, next) {
   return next();
 }
 
-async function writeAudit(user, action, {
+async function insertAudit(client, user, action, {
   wallId = null,
   wallName = null,
   targetAdminUserId = null,
   details = {},
 } = {}) {
-  if (!user) return;
-  try {
-    await pool.query(
-      `insert into admin_audit_log
+  await client.query(
+    `insert into admin_audit_log
          (admin_user_id, username_snapshot, action, wall_id, wall_name, target_admin_user_id, details)
        values ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
-      [user.id, user.username, action, wallId, wallName, targetAdminUserId, JSON.stringify(details)],
-    );
+    [user.id, user.username, action, wallId, wallName, targetAdminUserId, JSON.stringify(details)],
+  );
+}
+
+async function writeAudit(user, action, fields) {
+  if (!user) return;
+  try {
+    await insertAudit(pool, user, action, fields);
   } catch (error) {
     console.error('[admin-audit]', error);
   }
@@ -247,31 +250,39 @@ async function ensureWallExists(wallId) {
   if (result.rowCount === 0) throw new Error('The selected Wall no longer exists.');
 }
 
-async function createWall(displayName, locationHint) {
-  validateWallFields(displayName, locationHint);
-  const slug = crypto.randomBytes(5).toString('hex').toUpperCase();
-  const token = makeToken(36);
-  const tokenHash = hashToken(token);
-  const appBase = (process.env.PUBLIC_APP_URL || 'https://saidhere.app').replace(/\/$/, '');
+async function createWall(session, displayName, requestId) {
+  // The unique slug serializes concurrent retries of the same form. Separate
+  // forms can still create distinct Walls with the same display name.
+  const slug = hashToken(`admin-wall:${session.id}:${requestId}`).slice(0, 32).toUpperCase();
   const client = await pool.connect();
   try {
     await client.query('begin');
-    const wallResult = await client.query(
-      `insert into walls (slug, display_name, location_hint)
-       values ($1, $2, $3)
-       returning id, slug, display_name, location_hint, active, created_at`,
-      [slug, displayName, locationHint],
+    const result = await client.query(
+      `insert into walls (slug, display_name, active, setup_required)
+       values ($1, $2, true, false)
+       on conflict (slug) do nothing returning id`,
+      [slug, displayName],
     );
+    if (!result.rowCount) {
+      const existing = await client.query('select id from walls where slug = $1', [slug]);
+      await client.query('commit');
+      return existing.rows[0].id;
+    }
+    const wallId = result.rows[0].id;
+    const token = makeToken(36);
     await client.query(
       `insert into wall_tags (wall_id, token_hash, active) values ($1, $2, true)`,
-      [wallResult.rows[0].id, tokenHash],
+      [wallId, hashToken(token)],
     );
     await client.query(
       `insert into admin_wall_nfc_urls (wall_id, nfc_write_value) values ($1, $2)`,
-      [wallResult.rows[0].id, `${appBase}/t/${token}`],
+      [wallId, `https://nfc.saidhere.app/t/${token}`],
     );
+    await insertAudit(client, session.user, 'wall.create', {
+      wallId, wallName: displayName, details: { slug },
+    });
     await client.query('commit');
-    return { ...wallResult.rows[0], nfc_url: `${appBase}/t/${token}` };
+    return wallId;
   } catch (error) {
     try { await client.query('rollback'); } catch (_) {}
     throw error;
@@ -621,16 +632,13 @@ function dashboardPage({ walls, user, csrf, notice = null, error = null }) {
         : `<a class="button secondary" href="/admin/reports">Review reports</a>`;
       return `<article class="wall-card ${wall.active ? '' : 'inactive'}"><div class="wall-head"><div><h3>${escapeHtml(wall.display_name)}</h3><div class="location">${escapeHtml(wall.location_hint || 'No location set')}</div></div><span class="badge ${wall.active ? 'active' : 'inactive'}">${wall.active ? 'Active' : 'Inactive'}</span></div><div class="meta"><div class="metric"><strong>${escapeHtml(wall.post_count)}</strong><span>Messages</span></div><div class="metric"><strong>${escapeHtml(wall.discovered_by)}</strong><span>Visitors</span></div><div class="metric"><strong>${escapeHtml(formatDate(wall.created_at))}</strong><span>Created</span></div></div><div class="code">Public ID: ${escapeHtml(wall.slug)}</div><div class="actions" style="margin-top:15px">${managerActions}</div></article>`;
     }).join('')}</div>`;
-  const createPanel = manager
-    ? `<section class="panel"><h2>Create a Wall</h2><p class="help">Create the place first, then program the one-time NFC URL that appears onto the physical plaque.</p><form method="post" action="/admin/walls/create"><input type="hidden" name="_csrf" value="__CSRF__"><div class="grid"><div class="field"><label>Wall name</label><input name="display_name" maxlength="80" required placeholder="9A Raworth"></div><div class="field"><label>Location</label><input name="location_hint" maxlength="120" placeholder="Singleton NSW"></div></div><div class="actions" style="margin-top:14px"><button class="button" type="submit">Create Wall + NFC URL</button></div></form></section>`
-    : '';
   const moderatorNote = user.role === 'moderator'
     ? `<div class="notice">Moderator access is limited to your assigned Wall. Use <a href="/admin/reports">Reports</a> to review reported posts.</div>`
     : '';
   const changeWarning = user.mustChangePassword
     ? `<div class="warning">This account is still using a temporary password. <a href="/admin/account/password">Change it now</a>.</div>`
     : '';
-  const content = `${changeWarning}${moderatorNote}${notice ? `<div class="notice">${escapeHtml(notice)}</div>` : ''}${error ? `<div class="error">${escapeHtml(error)}</div>` : ''}${createPanel}<section><h2>Walls <span style="color:var(--muted);font-weight:700">(${walls.length})</span></h2>${cards}</section>`;
+  const content = `${changeWarning}${moderatorNote}${notice ? `<div class="notice">${escapeHtml(notice)}</div>` : ''}${error ? `<div class="error">${escapeHtml(error)}</div>` : ''}<section><h2>Walls <span style="color:var(--muted);font-weight:700">(${walls.length})</span></h2>${cards}</section>`;
   return shellBody({ user, csrf, content });
 }
 
@@ -778,11 +786,16 @@ export function mountAdminPortal(app) {
   });
 
   router.post('/walls/create', requireCsrf, requireWallManager, async (req, res) => {
-    try {
-      const wall = await createWall(cleanBody(req.body?.display_name), cleanBody(req.body?.location_hint));
-      await writeAudit(req.adminSession.user, 'wall.create', { wallId: wall.id, wallName: wall.display_name, details: { location: wall.location_hint, slug: wall.slug } });
-      return res.status(201).type('html').send(nfcResultPage({ wall, user: req.adminSession.user, csrf: req.adminSession.csrf }));
-    } catch (error) { return redirectDashboard(res, { error: error?.message || 'Could not create Wall.' }); }
+    const displayName = cleanBody(req.body?.display_name);
+    const requestId = cleanBody(req.body?.request_id);
+    if (!displayName || displayName.length > 80 || !/^[A-Za-z0-9_-]{32}$/.test(requestId)) {
+      return res.status(400).type('html').send(messagePage({
+        title: 'Invalid Wall form', message: 'Open a new form and enter a Wall name of 1–80 characters.',
+        actionHref: '/admin/walls', actionLabel: 'Back to Walls',
+      }));
+    }
+    const wallId = await createWall(req.adminSession, displayName, requestId);
+    return res.redirect(303, `/admin/walls/${wallId}`);
   });
 
   router.get('/walls/:wallId/edit', requireWallManager, async (req, res) => {

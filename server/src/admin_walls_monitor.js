@@ -1,4 +1,4 @@
-import { hashToken } from './auth.js';
+import { hashToken, makeToken } from './auth.js';
 import { pool } from './db.js';
 
 const ADMIN_COOKIE = 'the_wall_admin';
@@ -37,6 +37,8 @@ async function requireAdmin(req, res, next) {
     );
     if (result.rowCount === 0) return res.redirect(303, `/admin/login?next=${encodeURIComponent(req.originalUrl)}`);
     req.wallsAdmin = result.rows[0];
+    req.wallsCsrf = hashToken(`admin-csrf:${raw}`);
+    res.setHeader('Cache-Control', 'private, no-store');
     return next();
   } catch (error) { return next(error); }
 }
@@ -140,13 +142,38 @@ async function analyticsRows(admin, wallIds, days, metric) {
 function shell({ admin, title, subtitle, content, script = '' }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${escapeHtml(title)} · SaidHere Admin</title><style>
   .wm{max-width:1080px;margin:auto}.wm-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 13px}.wm-toolbar h2{margin:0;font-size:20px}.wm-toolbar p{margin:4px 0 0;color:#6b7280;font-size:10px}.wm-btn{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:8px 11px;border:1px solid #d1d5db;border-radius:8px;background:#fff;color:#20242a;text-decoration:none;font-size:8px;text-transform:uppercase;letter-spacing:.45px;font-weight:900}.wm-list{overflow:hidden;border:1px solid #dfe3e8;border-radius:11px;background:#fff}.wm-head,.wm-row{display:grid;grid-template-columns:minmax(220px,1.4fr) minmax(220px,1.5fr) 110px 24px;gap:12px;align-items:center}.wm-head{padding:8px 13px;background:#f8f9fa;border-bottom:1px solid #e5e7eb;color:#6b7280;font-size:7px;text-transform:uppercase;letter-spacing:.6px;font-weight:900}.wm-row{min-height:58px;padding:10px 13px;border-bottom:1px solid #eef0f2;color:#17191d;text-decoration:none}.wm-row:last-child{border-bottom:0}.wm-row:hover{background:#fbfcfd}.wm-name{font-size:11px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wm-owner{font-size:9px;color:#5f6670;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wm-status{display:inline-flex;width:max-content;padding:5px 7px;border-radius:99px;font-size:7px;text-transform:uppercase;letter-spacing:.45px;font-weight:900}.wm-status.on{background:#eaf5ed;color:#356d48}.wm-status.off{background:#faecea;color:#a13e35}.wm-chevron{color:#9aa0a8;font-size:18px}.wm-search{width:100%;min-height:40px;margin:0 0 10px;padding:9px 11px;border:1px solid #d1d5db;border-radius:8px;background:#fff;font-size:11px}.wm-empty{padding:28px;text-align:center;color:#6b7280;font-size:10px}.wm-back{display:inline-block;margin:0 0 10px;color:#5f6670;text-decoration:none;font-size:9px;font-weight:800}.wm-card{background:#fff;border:1px solid #dfe3e8;border-radius:11px;padding:14px;margin-bottom:11px}.wm-title{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.wm-title h2{margin:0;font-size:21px}.wm-title p{margin:4px 0 0;color:#6b7280;font-size:9px}.wm-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:12px}.wm-stat{padding:10px;border-radius:8px;background:#f7f8fa}.wm-stat b{display:block;font-size:18px}.wm-stat span{display:block;margin-top:3px;color:#707782;font-size:7px;text-transform:uppercase;letter-spacing:.55px;font-weight:900}.wm-chat{display:flex;flex-direction:column;gap:7px}.wm-post{padding:11px 12px;border:1px solid #e7eaee;border-radius:9px;background:#fff}.wm-post.reply{margin-left:26px;background:#fafbfc}.wm-post time{display:block;margin-bottom:5px;color:#8a9098;font-size:7px}.wm-post p{margin:0;font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.wm-readonly{padding:9px 11px;border-radius:8px;background:#f5f6f7;color:#6b7280;font-size:8px}.wm-analytics{display:grid;grid-template-columns:220px minmax(0,1fr);gap:11px}.wm-controls{background:#fff;border:1px solid #dfe3e8;border-radius:11px;padding:12px}.wm-controls h3{margin:0 0 8px;font-size:12px}.wm-selects{display:flex;gap:5px;margin-bottom:10px}.wm-selects button{flex:1;min-height:31px;border:1px solid #d5d9de;border-radius:7px;background:#fff;font-size:8px;font-weight:850;cursor:pointer}.wm-selects button.active{background:#17191d;color:#fff;border-color:#17191d}.wm-wall-picks{max-height:410px;overflow:auto;border-top:1px solid #edf0f2}.wm-pick{display:flex;align-items:center;gap:8px;padding:8px 2px;border-bottom:1px solid #f0f1f2;font-size:9px}.wm-pick input{width:17px;height:17px}.wm-chart-card{min-height:390px;background:#fff;border:1px solid #dfe3e8;border-radius:11px;padding:13px}.wm-chart-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.wm-chart-head h3{margin:0;font-size:14px}.wm-chart-head p{margin:4px 0 0;color:#6b7280;font-size:8px}.wm-chart{width:100%;min-height:300px;margin-top:10px}.wm-chart svg{display:block;width:100%;height:auto}.wm-legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.wm-legend span{font-size:8px}.wm-dot{display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:50%}
+  .wm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .wm .wm-primary{background:#20242a;color:white;border-color:#20242a;font-size:11px;min-height:42px;padding:10px 16px}
+  .wm button.wm-btn{cursor:pointer}
+  .wm dialog{box-sizing:border-box;width:min(400px,92vw);border:1px solid #dfe3e8;border-radius:14px;padding:22px;color:#20242a}
+  .wm dialog::backdrop{background:rgba(17,24,39,.45)}
+  .wm dialog h2{margin:0 0 18px;font-size:20px}
+  .wm dialog label{display:block;font-size:13px;font-weight:700}
+  .wm dialog input[name=display_name]{box-sizing:border-box;width:100%;font-size:16px;margin:6px 0 20px;padding:11px;border:1px solid #d1d5db;border-radius:8px}
+  .wm dialog .wm-actions{justify-content:flex-end}
+  .wm .wm-permanent-id{font:11px monospace;color:#5f6670;overflow-wrap:anywhere;margin-top:12px;user-select:all}
   @media(max-width:720px){.wm-head{display:none}.wm-row{grid-template-columns:minmax(0,1fr) auto;gap:5px;margin-bottom:7px;border:1px solid #e1e4e8!important;border-radius:9px}.wm-row .wm-owner{grid-column:1}.wm-row .wm-status{grid-column:2;grid-row:1}.wm-row .wm-chevron{display:none}.wm-stats{grid-template-columns:repeat(3,1fr)}.wm-analytics{grid-template-columns:1fr}.wm-wall-picks{max-height:220px}.wm-toolbar{align-items:flex-start}.wm-post.reply{margin-left:14px}}
   </style>${script ? `<script src="${escapeHtml(script)}" defer></script>` : ''}</head><body><main class="shell"><header class="top"><div><h1>SaidHere</h1><small>Admin console</small></div><div>${escapeHtml(admin.display_name || admin.username)} · ${escapeHtml(roleLabel(admin.role))}</div></header><nav class="nav"><a class="active" href="/admin/walls">Walls</a>${admin.role === 'owner' ? '<a href="/admin/orders">Orders</a><a href="/admin/users">Users</a><a href="/admin/audit">Activity</a>' : '<a href="/admin/reports">Reports</a>'}</nav><section class="wm">${content}</section></main></body></html>`;
 }
 
-function listPage(admin, walls) {
+function listPage(admin, walls, csrf) {
+  const create = admin.role === 'owner' ? `
+    <button type="button" class="wm-btn wm-primary" id="wmCreate">+ Create Wall</button>
+    <dialog id="wmDialog" aria-labelledby="wmDialogTitle">
+      <form method="post" action="/admin/walls/create">
+        <h2 id="wmDialogTitle">Create Wall</h2>
+        <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+        <input type="hidden" name="request_id" value="${makeToken(24)}">
+        <label for="wmName">Wall name</label>
+        <input id="wmName" name="display_name" maxlength="80" required autofocus>
+        <div class="wm-actions">
+          <button type="button" class="wm-btn" id="wmCancel">Cancel</button>
+          <button type="submit" class="wm-btn wm-primary">Create Wall</button>
+        </div>
+      </form>
+    </dialog>` : '';
   const rows = walls.map((wall) => `<a class="wm-row" href="/admin/walls/${encodeURIComponent(wall.id)}" data-search="${escapeHtml((wall.display_name + ' ' + ownerLabel(wall)).toLowerCase())}"><div class="wm-name">${escapeHtml(wall.display_name)}</div><div class="wm-owner">${escapeHtml(ownerLabel(wall))}</div><span class="wm-status ${wall.active ? 'on' : 'off'}">${wall.active ? 'Active' : 'Inactive'}</span><span class="wm-chevron">›</span></a>`).join('');
-  const content = `<div class="wm-toolbar"><div><h2>Walls</h2><p>Read-only overview of deployed Walls.</p></div><a class="wm-btn" href="/admin/walls/analytics">Wall activity charts</a></div><input id="wmWallSearch" class="wm-search" type="search" placeholder="Search Wall or owner"><div class="wm-list"><div class="wm-head"><span>Wall</span><span>Owner</span><span>Status</span><span></span></div>${rows || '<div class="wm-empty">No Walls available.</div>'}</div>`;
+  const content = `<div class="wm-toolbar"><div><h2>Walls</h2><p>Ownership, status and activity</p></div><div class="wm-actions"><a class="wm-btn" href="/admin/walls/analytics">Wall activity charts</a>${create}</div></div><input id="wmWallSearch" class="wm-search" type="search" placeholder="Search Wall or owner"><div class="wm-list"><div class="wm-head"><span>Wall</span><span>Owner</span><span>Status</span><span></span></div>${rows || '<div class="wm-empty">No Walls available.</div>'}</div>`;
   return shell({ admin, title: 'Walls', subtitle: '', content, script: '/admin/walls-monitor.js' });
 }
 
@@ -170,7 +197,7 @@ function postsHtml(posts) {
 }
 
 function detailPage(admin, wall, posts) {
-  const content = `<a class="wm-back" href="/admin/walls">← All Walls</a><div class="wm-card"><div class="wm-title"><div><h2>${escapeHtml(wall.display_name)}</h2><p>${escapeHtml(ownerLabel(wall))}${wall.location_hint ? ` · ${escapeHtml(wall.location_hint)}` : ''}</p></div><span class="wm-status ${wall.active ? 'on' : 'off'}">${wall.active ? 'Active' : 'Inactive'}</span></div><div class="wm-stats"><div class="wm-stat"><b>${escapeHtml(wall.unique_visitors)}</b><span>Unique visitors</span></div><div class="wm-stat"><b>${escapeHtml(wall.post_count)}</b><span>Posts</span></div><div class="wm-stat"><b>${escapeHtml(wall.scan_count)}</b><span>Tracked scans</span></div></div></div><div class="wm-toolbar"><div><h2>Conversation</h2><p>Read-only view of the public Wall chat.</p></div><a class="wm-btn" href="/admin/walls/analytics?wall=${encodeURIComponent(wall.id)}">View analytics</a></div><div class="wm-readonly">Admin viewing is read-only. Posting remains available only through an in-person Wall scan.</div><div class="wm-chat" style="margin-top:9px">${postsHtml(posts)}</div>`;
+  const content = `<a class="wm-back" href="/admin/walls">← All Walls</a><div class="wm-card"><div class="wm-title"><div><h2>${escapeHtml(wall.display_name)}</h2><p>${escapeHtml(ownerLabel(wall))}${wall.location_hint ? ` · ${escapeHtml(wall.location_hint)}` : ''}</p></div><span class="wm-status ${wall.active ? 'on' : 'off'}">${wall.active ? 'Active' : 'Inactive'}</span></div><div class="wm-permanent-id">Permanent Wall ID · ${escapeHtml(wall.id)}</div><div class="wm-stats"><div class="wm-stat"><b>${escapeHtml(wall.unique_visitors)}</b><span>Unique visitors</span></div><div class="wm-stat"><b>${escapeHtml(wall.post_count)}</b><span>Posts</span></div><div class="wm-stat"><b>${escapeHtml(wall.scan_count)}</b><span>Tracked scans</span></div></div></div><div class="wm-toolbar"><div><h2>Conversation</h2><p>Read-only view of the public Wall chat.</p></div><a class="wm-btn" href="/admin/walls/analytics?wall=${encodeURIComponent(wall.id)}">View analytics</a></div><div class="wm-readonly">Admin viewing is read-only. Posting remains available only through an in-person Wall scan.</div><div class="wm-chat" style="margin-top:9px">${postsHtml(posts)}</div>`;
   return shell({ admin, title: wall.display_name, subtitle: '', content });
 }
 
@@ -181,6 +208,25 @@ function analyticsPage(admin, walls, selectedWallId = '') {
 }
 
 const clientScript = String.raw`(() => {
+  const dialog = document.getElementById('wmDialog');
+  if (dialog) {
+    const form = dialog.querySelector('form');
+    const submit = form.querySelector('[type=submit]');
+    const name = form.elements.display_name;
+    document.getElementById('wmCreate').addEventListener('click', () => dialog.showModal());
+    document.getElementById('wmCancel').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => form.reset());
+    form.addEventListener('submit', (event) => {
+      name.value = name.value.trim();
+      if (submit.disabled || !form.reportValidity()) return event.preventDefault();
+      submit.disabled = true;
+    });
+    // Returning via the browser cache needs a fresh form and inventory.
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted && submit.disabled) location.reload();
+    });
+  }
+
   const search = document.getElementById('wmWallSearch');
   if (search) {
     search.addEventListener('input', () => {
@@ -303,7 +349,7 @@ export function mountAdminWallsMonitor(app) {
   });
 
   app.get('/admin/walls', requireAdmin, async (req, res, next) => {
-    try { return res.type('html').send(listPage(req.wallsAdmin, await listWalls(req.wallsAdmin))); }
+    try { return res.type('html').send(listPage(req.wallsAdmin, await listWalls(req.wallsAdmin), req.wallsCsrf)); }
     catch (error) { return next(error); }
   });
 
@@ -332,10 +378,8 @@ export function mountAdminWallsMonitor(app) {
     } catch (error) { return next(error); }
   });
 
-  // Production plaques are expected to use locked NFC tags. Keep the platform
-  // administrator surface deliberately observational: no NFC replacement, message
-  // deletion, Wall deletion, renaming or active-state mutation from this portal.
-  app.post('/admin/walls/create', requireAdmin, readonlyBlock);
+  // Creation falls through to the CSRF-protected Main Admin portal handler.
+  // Keep existing Walls read-only because production tags may be locked.
   app.all('/admin/walls/:wallId/edit', requireAdmin, readonlyBlock);
   app.all('/admin/walls/:wallId/status', requireAdmin, readonlyBlock);
   app.all('/admin/walls/:wallId/replace-nfc', requireAdmin, readonlyBlock);
